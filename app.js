@@ -31,7 +31,7 @@ var app = express();
 app.use(timeout('3600s'));
 // Настраиваем view
 app.set('views', path.join(__dirname, 'views'));
-app.set('view engine', 'jade');
+app.set('view engine', 'pug');
 app.locals.pretty = true;
 // Настраиваем приложение
 app.use(logger('dev'));
