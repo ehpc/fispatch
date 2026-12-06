@@ -373,7 +373,11 @@ jobs:
           trap 'forever stopall >/dev/null 2>&1 || true' EXIT
           cd "$RUNNER_TEMP/fispatch-sandbox"
           grunt forever:prod:start
-          grunt forever:prod:start
+          if grunt forever:prod:start > "$RUNNER_TEMP/fispatch-duplicate-start.log" 2>&1; then
+            echo 'Duplicate start unexpectedly succeeded' >&2
+            exit 1
+          fi
+          grep -F 'already running' "$RUNNER_TEMP/fispatch-duplicate-start.log"
           test "$(forever list --plain | grep -Fc 'bin/server-prod')" -eq 1
           grunt forever:prod:restart
           grunt forever:prod:stop
@@ -381,7 +385,11 @@ jobs:
             echo 'Fixture process still running after stop' >&2
             exit 1
           fi
-          grunt forever:prod:stop
+          if grunt forever:prod:stop > "$RUNNER_TEMP/fispatch-missing-stop.log" 2>&1; then
+            echo 'Stopping a missing process unexpectedly succeeded' >&2
+            exit 1
+          fi
+          grep -F 'not found in list of processes' "$RUNNER_TEMP/fispatch-missing-stop.log"
       - name: Report all development advisories
         run: npm audit --json > "$RUNNER_TEMP/fispatch-development-audit.json" || [ "$?" -eq 1 ]
       - uses: actions/upload-artifact@v4
