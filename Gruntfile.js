@@ -14,7 +14,7 @@ module.exports = function (grunt) {
 			dev: {
 				options: {
 					script: 'bin/server-debug',
-					opts: ['--debug']
+					opts: ['--inspect=127.0.0.1:9229']
 				}
 			}
 		},
@@ -26,16 +26,6 @@ module.exports = function (grunt) {
 				options: {
 					spawn: false
 				}
-			}
-		},
-		// Настройки для запуска отладчика
-		'external_daemon': {
-			nodeInspector: {
-				options: {
-					verbose: true
-				},
-				cmd: 'node-inspector',
-				args: ['--web-port=8181']
 			}
 		},
 		// Настройки анализатора кода
@@ -57,16 +47,14 @@ module.exports = function (grunt) {
 	// Подключаем зависимости
 	grunt.loadNpmTasks('grunt-express-server');
 	grunt.loadNpmTasks('grunt-contrib-watch');
-	grunt.loadNpmTasks('grunt-external-daemon');
 	grunt.loadNpmTasks('grunt-contrib-jshint');
 	grunt.loadNpmTasks('grunt-forever');
 
 	// Задача, запускающая отладочный стек
 	// 1. Весь js-код проверяется с помощью jshint. Если есть ошибки, запуск прерывается.
-	// 2. Запускается сервер отладчика.
-	// 3. Запускается веб сервер.
-	// 4. Запускается механизм слежения за файлами, который перезапускает сервер, если файлы были изменены.
-	grunt.registerTask('start-dev', ['jshint', /*'external_daemon:nodeInspector',*/ 'express:dev', 'watch']);
+	// 2. Запускается веб сервер со встроенным отладчиком Node.js.
+	// 3. Запускается механизм слежения за файлами, который перезапускает сервер, если они были изменены.
+	grunt.registerTask('start-dev', ['jshint', 'express:dev', 'watch']);
 
 	// Задача, запускающая веб сервер в режиме «продакшн»
 	// Весь js-код проверяется с помощью jshint. Если есть ошибки, запуск прерывается.
