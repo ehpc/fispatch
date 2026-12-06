@@ -63,7 +63,7 @@ jobs:
             finally { server.close(); }
           });
           NODE
-      - name: Exercise actual page router and Jade view without scheduler
+      - name: Exercise actual page router and Pug view without scheduler
         run: |
           node <<'NODE'
           const assert = require('assert');
@@ -80,7 +80,7 @@ jobs:
           process.chdir(fixture);
           const app = express();
           app.set('views', path.join(repo, 'views'));
-          app.set('view engine', 'jade');
+          app.set('view engine', 'pug');
           app.use(require(path.join(repo, 'controllers/index')));
           const server = app.listen(0, '127.0.0.1', () => {
             const req = http.get({ hostname: '127.0.0.1', port: server.address().port, path: '/server-time' }, res => {
@@ -98,6 +98,54 @@ jobs:
             req.on('error', error => { console.error(error); process.exitCode = 1; server.close(); });
           });
           NODE
+      - name: Render real templates with representative data
+        run: |
+          node <<'NODE'
+          const assert = require('assert');
+          const path = require('path');
+          const pug = require('pug');
+          const views = path.join(process.cwd(), 'views');
+          const model = {
+            ip: '127.0.0.1',
+            date: 'fixture-time',
+            settings: '{"fixture":true}',
+            reposData: {
+              RepoOne: {
+                hidden: false,
+                settings: { withDistrib: false },
+                branches: ['main'],
+                branchesMetadata: { main: { color: 'red' } },
+                revisions: [{ node: 'abc', parent1: 'def', branch: 'main', rev: 1, desc: 'fixture-revision', color: 'blue' }]
+              }
+            },
+            files: [{ name: 'bundle.zip', size: '10M' }],
+            queue: [
+              { id: 'task1', status: 'done', type: 'makePatch', taskName: 'fixture-task', taskDate: 'today', taskCreator: 'tester', taskStatus: 'done', result: '/file.zip' },
+              { id: 'task2', status: 'error', taskName: 'failed-task', taskDate: 'today', taskCreator: 'tester', taskStatus: 'failed', result: 'fixture-error' }
+            ]
+          };
+          const html = pug.renderFile(path.join(views, 'index.pug'), model);
+          assert.match(html, /id="serverTime"[^>]*>[^<]*fixture-time/);
+          assert.match(html, /id="formBranchRepoOne"/);
+          assert.match(html, /value="abc;def"/);
+          assert.match(html, /data-id="task1"/);
+          assert.match(html, /href="\/file.zip"/);
+          assert.match(html, /title="fixture-error"/);
+          assert.match(html, /href="\/shared\/bundle.zip"/);
+          assert.match(pug.renderFile(path.join(views, 'locked.pug'), { lock: 'fixture-lock' }), /fixture-lock/);
+          assert.match(pug.renderFile(path.join(views, 'error.pug'), { message: 'fixture-error' }), /fixture-error/);
+          NODE
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Render fixture in Chromium with real application assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/fispatch-ui"
+          npm install --prefix "$RUNNER_TEMP/fispatch-ui" --no-save --ignore-scripts --no-audit --no-fund bower@1.8.14 playwright-core@1.64.1 bootstrap-waitingfor@1.2.7
+          cp bower.json "$RUNNER_TEMP/fispatch-ui/bower.json"
+          node -e 'const fs=require("fs"), p=process.argv[1], config=JSON.parse(fs.readFileSync(p)); config.dependencies.jquery="1.11.3"; config.resolutions={...config.resolutions, jquery:"1.11.3"}; fs.writeFileSync(p, JSON.stringify(config));' "$RUNNER_TEMP/fispatch-ui/bower.json"
+          (cd "$RUNNER_TEMP/fispatch-ui" && ./node_modules/.bin/bower install --config.directory=vendor --config.interactive=false --allow-root)
+          NODE_PATH="$RUNNER_TEMP/fispatch-ui/node_modules" FISPATCH_FIXTURE="$RUNNER_TEMP/fispatch-ui" FISPATCH_VENDOR="$RUNNER_TEMP/fispatch-ui/vendor" node test/security-view-browser.js
   compare-advisories:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

@@ -3,7 +3,7 @@ block content
 	.container
 		div.topInfo
 			div Ваш IP: #{ip}
-			include server-time.jade
+			include server-time.pug
 		h1 Сборщик патчей FCS
 		.panel.panel-default
 			.panel-body
@@ -32,7 +32,7 @@ block content
 							.col-md-2
 								.checkbox
 									label
-										input.selectRepo(type="checkbox", value="#{repoName}")
+										input.selectRepo(type="checkbox", value=repoName)
 										span.repoName #{repoName}
 										if index === 0
 											.help Можно собрать сразу несколько в один архив
@@ -47,22 +47,22 @@ block content
 										if index === 0
 											.help Вместе с патчем собирает дистрибутив, включающий все файлы системы
 							.col-md-4
-								select.form-control.selectpicker.show-tick.formBranch(id="formBranch#{repoName}", data-live-search="true")
+								select.form-control.selectpicker.show-tick.formBranch(id='formBranch' + repoName, data-live-search="true")
 									option(value='') Выберите ветку
 									each branch in repoData.branches
-										option(value="#{branch}", style="background: #{repoData.branchesMetadata[branch].color};") #{branch}
+										option(value=branch, style='background: ' + repoData.branchesMetadata[branch].color + ';') #{branch}
 								if index === 0
 									.help Все изменения в выбранной ветке (обычно - это то, что нужно)
 							.col-md-2
-								select.form-control.selectpicker.show-tick.formStartRev(id="formStartRev#{repoName}", data-live-search="true")
+								select.form-control.selectpicker.show-tick.formStartRev(id='formStartRev' + repoName, data-live-search="true")
 									option(value='') Выберите начальную ревизию
 									each revision in repoData.revisions
-										option(value="#{revision.node};#{revision.parent1}", style="background: #{revision.color};") [#{revision.branch}] #{revision.rev} #{revision.desc}
+										option(value=revision.node + ';' + revision.parent1, style='background: ' + revision.color + ';') [#{revision.branch}] #{revision.rev} #{revision.desc}
 							.col-md-2
-								select.form-control.selectpicker.show-tick.formEndRev(id="formEndRev#{repoName}", data-live-search="true")
+								select.form-control.selectpicker.show-tick.formEndRev(id='formEndRev' + repoName, data-live-search="true")
 									option(value='') Выберите конечную ревизию
 									each revision in repoData.revisions
-										option(value="#{revision.node};#{revision.parent1}", style="background: #{revision.color};") [#{revision.branch}] #{revision.rev} #{revision.desc}
+										option(value=revision.node + ';' + revision.parent1, style='background: ' + revision.color + ';') [#{revision.branch}] #{revision.rev} #{revision.desc}
 						-index++
 				//.row.mt15
 				//	.col-md-12
@@ -79,8 +79,8 @@ block content
 						button#buttonHelp.btn.btn-info.btn-block(type="button") Справка
 						.help Если нажать ещё раз, то справка исчезнет
 		#alertContainer
-		include queue.jade
-		include downloads.jade
+		include queue.pug
+		include downloads.pug
 		.panel.panel-default
 			.panel-body
 				// Поле настроек сборщика

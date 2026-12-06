@@ -21,7 +21,7 @@ module.exports = function (grunt) {
 		// Настройки слежения за изменёнными файлами
 		watch: {
 			express: {
-				files: ['**/*.js', 'public/**/*.css', 'views/**/*.jade'],
+				files: ['**/*.js', 'public/**/*.css', 'views/**/*.pug'],
 				tasks:  ['express:dev'],
 				options: {
 					spawn: false
