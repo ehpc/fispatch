@@ -240,6 +240,8 @@ jobs:
           node-version: '22'
       - name: Install declared development tools
         run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Show remaining development dependency paths
+        run: npm explain glob
       - name: Exercise Grunt glob expansion
         run: |
           node <<'NODE'
@@ -282,14 +284,14 @@ jobs:
           const http = require('node:http');
           const path = require('node:path');
           const sandbox = path.join(process.env.RUNNER_TEMP, 'fispatch-debug');
-          const child = spawn(path.join(process.cwd(), 'node_modules/.bin/grunt'), ['watch:express'], {
+          const child = spawn(path.join(process.cwd(), 'node_modules/.bin/grunt'), ['watch:express', '--verbose'], {
             cwd: sandbox, detached: true, stdio: ['ignore', 'pipe', 'ignore']
           });
           let ready = false;
           let output = '';
           child.stdout.on('data', chunk => {
             output += chunk;
-            if (!ready && output.includes('Waiting...')) {
+            if (!ready && output.includes('Watching public/watched.css for changes.')) {
               ready = true;
               fs.appendFileSync(path.join(sandbox, 'public/watched.css'), '\nbody { color: red; }\n');
               check();
