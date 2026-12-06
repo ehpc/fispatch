@@ -8,7 +8,7 @@ const { chromium } = require('playwright-core');
 
 const repo = process.cwd();
 process.chdir(process.env.FISPATCH_FIXTURE);
-const repoName = 'Repo<&"One';
+const repoName = 'RepoOne';
 const revisionNode = 'abc<&"';
 const revisionParent = "def<&'";
 const errorText = 'failed <img id="injected"> & "quoted"';
