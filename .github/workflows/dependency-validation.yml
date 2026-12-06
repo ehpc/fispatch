@@ -51,7 +51,7 @@ jobs:
               req.end(body);
             });
             try {
-              const json = await request('{\"name\":\"test\"}', 'application/json');
+              const json = await request('{"name":"test"}', 'application/json');
               assert.strictEqual(json.status, 200);
               assert.strictEqual(json.body, 'ok');
               const form = await request('name=test', 'application/x-www-form-urlencoded');
@@ -61,5 +61,40 @@ jobs:
               assert.strictEqual(malformed.status, 400);
             } catch (error) { console.error(error); process.exitCode = 1; }
             finally { server.close(); }
+          });
+          NODE
+      - name: Exercise actual page router and Jade view without scheduler
+        run: |
+          node <<'NODE'
+          const assert = require('assert');
+          const fs = require('fs');
+          const http = require('http');
+          const os = require('os');
+          const path = require('path');
+          const express = require('express');
+          assert.strictEqual(process.argv.slice(2).length, 0);
+          const repo = process.cwd();
+          const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'fispatch-view-'));
+          fs.mkdirSync(path.join(fixture, 'data'));
+          fs.writeFileSync(path.join(fixture, 'data', 'settings.json'), JSON.stringify({ hgCommand: 'hg', processMaxBuffer: 250000 }));
+          process.chdir(fixture);
+          const app = express();
+          app.set('views', path.join(repo, 'views'));
+          app.set('view engine', 'jade');
+          app.use(require(path.join(repo, 'controllers/index')));
+          const server = app.listen(0, '127.0.0.1', () => {
+            const req = http.get({ hostname: '127.0.0.1', port: server.address().port, path: '/server-time' }, res => {
+              let data = '';
+              res.on('data', chunk => data += chunk);
+              res.on('end', () => {
+                try {
+                  assert.strictEqual(res.statusCode, 200);
+                  assert.match(data, /id="serverTime"/);
+                  assert.match(data, /Время на сервере:/);
+                } catch (error) { console.error(error); process.exitCode = 1; }
+                finally { server.close(); }
+              });
+            });
+            req.on('error', error => { console.error(error); process.exitCode = 1; server.close(); });
           });
           NODE
