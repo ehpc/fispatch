@@ -267,26 +267,38 @@ jobs:
             echo 'Invalid source unexpectedly passed JSHint' >&2
             exit 1
           fi
-          node node_modules/jshint/bin/jshint --exclude "$RUNNER_TEMP/fispatch-lint/bad.js" "$RUNNER_TEMP/fispatch-lint/good.js" "$RUNNER_TEMP/fispatch-lint/bad.js"
-      - name: Exercise the built-in inspector with an isolated fixture
+          (cd "$RUNNER_TEMP/fispatch-lint" && node "$GITHUB_WORKSPACE/node_modules/jshint/bin/jshint" --exclude bad.js .)
+      - name: Exercise the watch task and built-in inspector with an isolated fixture
         run: |
-          mkdir -p "$RUNNER_TEMP/fispatch-debug/bin"
+          mkdir -p "$RUNNER_TEMP/fispatch-debug/bin" "$RUNNER_TEMP/fispatch-debug/public"
           cp Gruntfile.js "$RUNNER_TEMP/fispatch-debug/Gruntfile.js"
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/fispatch-debug/node_modules"
           printf '%s\n' 'setInterval(function () {}, 1000)' > "$RUNNER_TEMP/fispatch-debug/bin/server-debug"
+          printf '%s\n' 'body {}' > "$RUNNER_TEMP/fispatch-debug/public/watched.css"
           node <<'NODE'
           const assert = require('node:assert/strict');
           const { spawn } = require('node:child_process');
+          const fs = require('node:fs');
           const http = require('node:http');
           const path = require('node:path');
-          const child = spawn(path.join(process.cwd(), 'node_modules/.bin/grunt'), ['express:dev'], {
-            cwd: path.join(process.env.RUNNER_TEMP, 'fispatch-debug'),
-            detached: true, stdio: 'ignore'
+          const sandbox = path.join(process.env.RUNNER_TEMP, 'fispatch-debug');
+          const child = spawn(path.join(process.cwd(), 'node_modules/.bin/grunt'), ['watch:express'], {
+            cwd: sandbox, detached: true, stdio: ['ignore', 'pipe', 'ignore']
+          });
+          let ready = false;
+          let output = '';
+          child.stdout.on('data', chunk => {
+            output += chunk;
+            if (!ready && output.includes('Waiting...')) {
+              ready = true;
+              fs.appendFileSync(path.join(sandbox, 'public/watched.css'), '\nbody { color: red; }\n');
+              check();
+            }
           });
           const deadline = Date.now() + 15000;
           function finish(error) {
             try { process.kill(-child.pid, 'SIGTERM'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
-            if (error) { console.error(error); process.exitCode = 1; }
+            if (error) { console.error(error, output); process.exitCode = 1; }
           }
           function check() {
             http.get('http://127.0.0.1:9229/json/version', res => {
@@ -304,7 +316,50 @@ jobs:
               else finish(error);
             });
           }
-          check();
+          setTimeout(() => { if (!ready) finish(new Error('Grunt watch did not become ready')); }, 15000).unref();
+          NODE
+      - name: Exercise Forever monitor watch and ignore behavior
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const Monitor = require(require.resolve('forever-monitor', {
+            paths: [require.resolve('grunt-forever/package.json')]
+          })).Monitor;
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fispatch-monitor-'));
+          const watched = path.join(root, 'watched');
+          fs.mkdirSync(watched);
+          fs.writeFileSync(path.join(watched, '.foreverignore'), 'ignored.txt\n');
+          fs.writeFileSync(path.join(watched, 'ignored.txt'), 'initial');
+          fs.writeFileSync(path.join(watched, 'changed.txt'), 'initial');
+          const script = path.join(root, 'fixture.js');
+          fs.writeFileSync(script, 'setInterval(function () {}, 1000)');
+          const monitor = new Monitor(script, { watch: true, watchDirectory: watched, silent: true });
+          let changed;
+          let failed;
+          const timer = setTimeout(() => finish(new Error('Monitor did not restart after a watched change')), 15000);
+          function finish(error) {
+            clearTimeout(timer);
+            if (error) { console.error(error); process.exitCode = 1; }
+            monitor.once('stop', () => process.exit(process.exitCode || 0));
+            monitor.stop();
+          }
+          monitor.on('error', error => { failed = error; });
+          monitor.on('watch:restart', event => { changed = event.file; });
+          monitor.on('start', () => {
+            setTimeout(() => fs.appendFileSync(path.join(watched, 'ignored.txt'), ' ignored'), 500);
+            setTimeout(() => fs.appendFileSync(path.join(watched, 'changed.txt'), ' changed'), 1200);
+          });
+          monitor.on('restart', () => {
+            try {
+              if (failed) throw failed;
+              assert.equal(path.basename(changed), 'changed.txt');
+              finish();
+            } catch (error) { finish(error); }
+          });
+          monitor.start();
           NODE
       - name: Exercise forever start and stop against an isolated fixture
         env:
@@ -374,7 +429,7 @@ jobs:
             const findings = [];
             for (const [pkg, finding] of Object.entries(audit.vulnerabilities)) {
               for (const entry of finding.via) {
-                if (typeof entry === 'object') findings.push({ package: pkg, id: entry.source, range: entry.range, url: entry.url });
+                if (typeof entry === 'object') findings.push({ package: pkg, id: entry.source, range: entry.range, url: entry.url, paths: finding.nodes });
               }
             }
             return findings;
