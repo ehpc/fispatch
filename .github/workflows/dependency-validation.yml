@@ -13,6 +13,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /bower.json
+            /Gruntfile.js
+            /controllers/api.js
+            /controllers/index.js
+            /controllers/helper.js
+            /controllers/colors.js
+            /controllers/queue.js
+            /controllers/proc.js
+            /views/index.pug
+            /views/layout.pug
+            /views/server-time.pug
+            /views/queue.pug
+            /views/downloads.pug
+            /views/error.pug
+            /views/locked.pug
+            /public/css/main.css
+            /public/js/controller.js
+            /public/js/main.js
+            /test/security-view-browser.js
+      - name: Check excluded configuration files
+        run: test ! -e data/settings-default.json && test ! -e data/oracle/template_config.ini
       - uses: actions/setup-node@v4
         with:
           node-version: '18'
@@ -155,11 +179,19 @@ jobs:
         with:
           path: proposed
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: baseline
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+      - name: Check excluded configuration files
+        run: test ! -e proposed/data/settings-default.json && test ! -e baseline/data/settings-default.json && test ! -e proposed/data/oracle/template_config.ini && test ! -e baseline/data/oracle/template_config.ini
       - uses: actions/setup-node@v4
         with:
           node-version: '18'
@@ -188,5 +220,248 @@ jobs:
           const proposed = advisories('proposed');
           const added = [...proposed].filter(item => !baseline.has(item));
           console.log('Baseline advisories:', baseline.size, 'proposed:', proposed.size, 'new:', added);
+          if (added.length) process.exitCode = 1;
+          NODE
+  development:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /Gruntfile.js
+      - name: Check excluded configuration files
+        run: test ! -e data/settings-default.json && test ! -e data/oracle/template_config.ini
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install declared development tools
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Exercise Grunt glob expansion
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const grunt = require('grunt');
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fispatch-glob-'));
+          fs.mkdirSync(path.join(root, 'views', 'nested'), { recursive: true });
+          fs.writeFileSync(path.join(root, 'views', 'index.pug'), '');
+          fs.writeFileSync(path.join(root, 'views', 'nested', 'one.pug'), '');
+          fs.writeFileSync(path.join(root, 'views', 'nested', 'skip.pug'), '');
+          assert.deepEqual(grunt.file.expand({ cwd: root }, ['views/**/*.pug', '!views/**/skip.pug']).sort(),
+            ['views/index.pug', 'views/nested/one.pug']);
+          assert.deepEqual(grunt.file.match(['**/*.pug', '!**/skip.pug'],
+            ['views/index.pug', 'views/nested/skip.pug']), ['views/index.pug']);
+          NODE
+      - name: Exercise JSHint CLI inclusion and exclusion
+        run: |
+          mkdir -p "$RUNNER_TEMP/fispatch-lint"
+          printf '%s\n' 'var good = 1;' > "$RUNNER_TEMP/fispatch-lint/good.js"
+          printf '%s\n' 'var = ;' > "$RUNNER_TEMP/fispatch-lint/bad.js"
+          if node node_modules/jshint/bin/jshint "$RUNNER_TEMP/fispatch-lint/bad.js"; then
+            echo 'Invalid source unexpectedly passed JSHint' >&2
+            exit 1
+          fi
+          (cd "$RUNNER_TEMP/fispatch-lint" && node "$GITHUB_WORKSPACE/node_modules/jshint/bin/jshint" --exclude bad.js .)
+      - name: Exercise the watch task and built-in inspector with an isolated fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/fispatch-debug/bin" "$RUNNER_TEMP/fispatch-debug/public"
+          cp Gruntfile.js "$RUNNER_TEMP/fispatch-debug/Gruntfile.js"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/fispatch-debug/node_modules"
+          printf '%s\n' 'setInterval(function () {}, 1000)' > "$RUNNER_TEMP/fispatch-debug/bin/server-debug"
+          printf '%s\n' 'body {}' > "$RUNNER_TEMP/fispatch-debug/public/watched.css"
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { spawn } = require('node:child_process');
+          const fs = require('node:fs');
+          const http = require('node:http');
+          const path = require('node:path');
+          const sandbox = path.join(process.env.RUNNER_TEMP, 'fispatch-debug');
+          const child = spawn(path.join(process.cwd(), 'node_modules/.bin/grunt'), ['watch:express', '--verbose'], {
+            cwd: sandbox, detached: true, stdio: ['ignore', 'pipe', 'ignore']
+          });
+          let ready = false;
+          let output = '';
+          child.stdout.on('data', chunk => {
+            output += chunk;
+            if (!ready && output.includes('Watching public/watched.css for changes.')) {
+              ready = true;
+              fs.appendFileSync(path.join(sandbox, 'public/watched.css'), '\nbody { color: red; }\n');
+              check();
+            }
+          });
+          const deadline = Date.now() + 15000;
+          function finish(error) {
+            try { process.kill(-child.pid, 'SIGTERM'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+            if (error) { console.error(error, output); process.exitCode = 1; }
+          }
+          function check() {
+            http.get('http://127.0.0.1:9229/json/list', res => {
+              let text = '';
+              res.on('data', part => { text += part; });
+              res.on('end', () => {
+                try {
+                  assert.equal(res.statusCode, 200);
+                  assert.match(JSON.parse(text)[0].webSocketDebuggerUrl, /^ws:\/\/127\.0\.0\.1:9229\//);
+                  finish();
+                } catch (error) { finish(error); }
+              });
+            }).on('error', error => {
+              if (Date.now() < deadline) setTimeout(check, 100);
+              else finish(error);
+            });
+          }
+          setTimeout(() => { if (!ready) finish(new Error('Grunt watch did not become ready')); }, 15000).unref();
+          NODE
+      - name: Exercise Forever monitor watch and ignore behavior
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
+          const Monitor = require(require.resolve('forever-monitor', {
+            paths: [require.resolve('grunt-forever/package.json')]
+          })).Monitor;
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fispatch-monitor-'));
+          const watched = path.join(root, 'watched');
+          fs.mkdirSync(watched);
+          fs.writeFileSync(path.join(watched, '.foreverignore'), 'ignored.txt\n');
+          fs.writeFileSync(path.join(watched, 'ignored.txt'), 'initial');
+          fs.writeFileSync(path.join(watched, 'changed.txt'), 'initial');
+          const script = path.join(root, 'fixture.js');
+          fs.writeFileSync(script, 'setInterval(function () {}, 1000)');
+          const monitor = new Monitor(script, { watch: true, watchDirectory: watched, silent: true });
+          let changed;
+          let failed;
+          const timer = setTimeout(() => finish(new Error('Monitor did not restart after a watched change')), 15000);
+          function finish(error) {
+            clearTimeout(timer);
+            if (error) { console.error(error); process.exitCode = 1; }
+            monitor.once('stop', () => process.exit(process.exitCode || 0));
+            monitor.stop();
+          }
+          monitor.on('error', error => { failed = error; });
+          monitor.on('watch:restart', event => { changed = event.file; });
+          monitor.on('start', () => {
+            setTimeout(() => fs.appendFileSync(path.join(watched, 'ignored.txt'), ' ignored'), 500);
+            setTimeout(() => fs.appendFileSync(path.join(watched, 'changed.txt'), ' changed'), 1200);
+          });
+          monitor.on('restart', () => {
+            try {
+              if (failed) throw failed;
+              assert.equal(path.basename(changed), 'changed.txt');
+              finish();
+            } catch (error) { finish(error); }
+          });
+          monitor.start();
+          NODE
+      - name: Exercise actual Grunt start, restart and stop against an isolated fixture
+        env:
+          FOREVER_ROOT: ${{ runner.temp }}/fispatch-forever
+        run: |
+          mkdir -p "$RUNNER_TEMP/fispatch-sandbox/bin" "$RUNNER_TEMP/fispatch-sandbox/controllers" "$RUNNER_TEMP/fispatch-sandbox/public" "$FOREVER_ROOT"
+          cp Gruntfile.js "$RUNNER_TEMP/fispatch-sandbox/Gruntfile.js"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/fispatch-sandbox/node_modules"
+          printf '%s\n' "process.on('SIGTERM', function () { process.exit(0) }); setInterval(function () {}, 1000)" > "$RUNNER_TEMP/fispatch-sandbox/bin/server-prod"
+          printf '%s\n' 'var app = 1;' > "$RUNNER_TEMP/fispatch-sandbox/app.js"
+          printf '%s\n' 'var controller = 1;' > "$RUNNER_TEMP/fispatch-sandbox/controllers/good.js"
+          printf '%s\n' 'var client = 1;' > "$RUNNER_TEMP/fispatch-sandbox/public/good.js"
+          printf '%s\n' 'var debug = 1;' > "$RUNNER_TEMP/fispatch-sandbox/bin/server-debug"
+          printf '%s\n' 'var = ;' > "$RUNNER_TEMP/fispatch-sandbox/controllers/bad.js"
+          export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
+          trap 'forever stopall >/dev/null 2>&1 || true' EXIT
+          cd "$RUNNER_TEMP/fispatch-sandbox"
+          if grunt start > "$RUNNER_TEMP/fispatch-invalid-start.log" 2>&1; then
+            echo 'Start unexpectedly succeeded with invalid source' >&2
+            exit 1
+          fi
+          grep -F 'Expected an identifier' "$RUNNER_TEMP/fispatch-invalid-start.log"
+          if forever list --plain | grep -Fq 'bin/server-prod'; then
+            echo 'Invalid source started the fixture process' >&2
+            exit 1
+          fi
+          rm controllers/bad.js
+          grunt start
+          if grunt start > "$RUNNER_TEMP/fispatch-duplicate-start.log" 2>&1; then
+            echo 'Duplicate start unexpectedly succeeded' >&2
+            exit 1
+          fi
+          grep -F 'already running' "$RUNNER_TEMP/fispatch-duplicate-start.log"
+          test "$(forever list --plain | grep -Fc 'bin/server-prod')" -eq 1
+          grunt restart
+          test "$(forever list --plain | grep -Fc 'bin/server-prod')" -eq 1
+          grunt stop
+          if forever list --plain | grep -Fq 'bin/server-prod'; then
+            echo 'Fixture process still running after stop' >&2
+            exit 1
+          fi
+          if grunt stop > "$RUNNER_TEMP/fispatch-missing-stop.log" 2>&1; then
+            echo 'Stopping a missing process unexpectedly succeeded' >&2
+            exit 1
+          fi
+          grep -F 'not found in list of processes' "$RUNNER_TEMP/fispatch-missing-stop.log"
+      - name: Report all development advisories
+        run: npm audit --json > "$RUNNER_TEMP/fispatch-development-audit.json" || [ "$?" -eq 1 ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fispatch-development-audit
+          path: ${{ runner.temp }}/fispatch-development-audit.json
+  compare-development:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proposed
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+      - name: Check excluded configuration files
+        run: test ! -e proposed/data/settings-default.json && test ! -e baseline/data/settings-default.json && test ! -e proposed/data/oracle/template_config.ini && test ! -e baseline/data/oracle/template_config.ini
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare all advisory identities
+        run: |
+          for dir in baseline proposed; do
+            cd "$GITHUB_WORKSPACE/$dir"
+            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+            npm audit --json > "$RUNNER_TEMP/$dir-all-audit.json" || [ "$?" -eq 1 ]
+          done
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          function advisories(name) {
+            const audit = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, name + '-all-audit.json'), 'utf8'));
+            if (audit.error || !audit.vulnerabilities) throw new Error('Incomplete ' + name + ' audit');
+            const findings = [];
+            for (const [pkg, finding] of Object.entries(audit.vulnerabilities)) {
+              for (const entry of finding.via) {
+                if (typeof entry === 'object') findings.push({ package: pkg, id: entry.source, range: entry.range, url: entry.url, paths: finding.nodes });
+              }
+            }
+            return findings;
+          }
+          const old = advisories('baseline');
+          const current = advisories('proposed');
+          const previous = new Set(old.map(item => item.package + ':' + item.id));
+          const added = current.filter(item => !previous.has(item.package + ':' + item.id));
+          console.log(JSON.stringify({ baseline: old.length, proposed: current.length, added, remaining: current }, null, 2));
           if (added.length) process.exitCode = 1;
           NODE

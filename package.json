@@ -16,12 +16,38 @@
     "connect-timeout": "^1.7.0"
   },
   "devDependencies": {
-    "grunt": "^0.4.5",
-    "grunt-contrib-jshint": "^1.0.0",
-    "grunt-contrib-watch": "^0.6.1",
-    "grunt-express-server": "^0.4.17",
-    "grunt-external-daemon": "^1.1.0",
-    "grunt-forever": "^0.4.4",
-    "node-inspector": "^0.7.3"
+    "grunt": "^1.6.3",
+    "grunt-contrib-jshint": "^3.2.0",
+    "grunt-contrib-watch": "^1.1.0",
+    "grunt-express-server": "^0.5.4",
+    "grunt-forever": "^0.4.7"
+  },
+  "overrides": {
+    "grunt": {
+      "glob": "^14.0.6"
+    },
+    "grunt-forever": {
+      "forever": "^4.0.3"
+    },
+    "broadway": {
+      "nconf": "^0.13.0"
+    },
+    "forever-monitor": {
+      "chokidar": "^3.6.0"
+    },
+    "globule": {
+      "glob": "^14.0.6",
+      "minimatch": "^3.1.5"
+    },
+    "optimist": {
+      "minimist": "^0.2.4"
+    },
+    "jshint": {
+      "lodash": "^4.18.1",
+      "minimatch": "^3.1.5",
+      "cli": {
+        "glob": "^14.0.6"
+      }
+    }
   }
 }
