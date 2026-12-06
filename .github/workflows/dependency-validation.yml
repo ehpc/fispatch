@@ -361,31 +361,47 @@ jobs:
           });
           monitor.start();
           NODE
-      - name: Exercise forever start and stop against an isolated fixture
+      - name: Exercise actual Grunt start, restart and stop against an isolated fixture
         env:
           FOREVER_ROOT: ${{ runner.temp }}/fispatch-forever
         run: |
-          mkdir -p "$RUNNER_TEMP/fispatch-sandbox/bin" "$FOREVER_ROOT"
+          mkdir -p "$RUNNER_TEMP/fispatch-sandbox/bin" "$RUNNER_TEMP/fispatch-sandbox/controllers" "$RUNNER_TEMP/fispatch-sandbox/public" "$FOREVER_ROOT"
           cp Gruntfile.js "$RUNNER_TEMP/fispatch-sandbox/Gruntfile.js"
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/fispatch-sandbox/node_modules"
           printf '%s\n' "process.on('SIGTERM', function () { process.exit(0) }); setInterval(function () {}, 1000)" > "$RUNNER_TEMP/fispatch-sandbox/bin/server-prod"
+          printf '%s\n' 'var app = 1;' > "$RUNNER_TEMP/fispatch-sandbox/app.js"
+          printf '%s\n' 'var controller = 1;' > "$RUNNER_TEMP/fispatch-sandbox/controllers/good.js"
+          printf '%s\n' 'var client = 1;' > "$RUNNER_TEMP/fispatch-sandbox/public/good.js"
+          printf '%s\n' 'var debug = 1;' > "$RUNNER_TEMP/fispatch-sandbox/bin/server-debug"
+          printf '%s\n' 'var = ;' > "$RUNNER_TEMP/fispatch-sandbox/controllers/bad.js"
           export PATH="$GITHUB_WORKSPACE/node_modules/.bin:$PATH"
           trap 'forever stopall >/dev/null 2>&1 || true' EXIT
           cd "$RUNNER_TEMP/fispatch-sandbox"
-          grunt forever:prod:start
-          if grunt forever:prod:start > "$RUNNER_TEMP/fispatch-duplicate-start.log" 2>&1; then
+          if grunt start > "$RUNNER_TEMP/fispatch-invalid-start.log" 2>&1; then
+            echo 'Start unexpectedly succeeded with invalid source' >&2
+            exit 1
+          fi
+          grep -F 'Expected an identifier' "$RUNNER_TEMP/fispatch-invalid-start.log"
+          if forever list --plain | grep -Fq 'bin/server-prod'; then
+            echo 'Invalid source started the fixture process' >&2
+            exit 1
+          fi
+          rm controllers/bad.js
+          grunt start
+          if grunt start > "$RUNNER_TEMP/fispatch-duplicate-start.log" 2>&1; then
             echo 'Duplicate start unexpectedly succeeded' >&2
             exit 1
           fi
           grep -F 'already running' "$RUNNER_TEMP/fispatch-duplicate-start.log"
           test "$(forever list --plain | grep -Fc 'bin/server-prod')" -eq 1
-          grunt forever:prod:restart
-          grunt forever:prod:stop
+          grunt restart
+          test "$(forever list --plain | grep -Fc 'bin/server-prod')" -eq 1
+          grunt stop
           if forever list --plain | grep -Fq 'bin/server-prod'; then
             echo 'Fixture process still running after stop' >&2
             exit 1
           fi
-          if grunt forever:prod:stop > "$RUNNER_TEMP/fispatch-missing-stop.log" 2>&1; then
+          if grunt stop > "$RUNNER_TEMP/fispatch-missing-stop.log" 2>&1; then
             echo 'Stopping a missing process unexpectedly succeeded' >&2
             exit 1
           fi
