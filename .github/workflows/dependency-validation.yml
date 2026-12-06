@@ -240,8 +240,6 @@ jobs:
           node-version: '22'
       - name: Install declared development tools
         run: npm install --ignore-scripts --no-audit --no-fund
-      - name: Show remaining development dependency paths
-        run: npm explain glob
       - name: Exercise Grunt glob expansion
         run: |
           node <<'NODE'
@@ -303,13 +301,13 @@ jobs:
             if (error) { console.error(error, output); process.exitCode = 1; }
           }
           function check() {
-            http.get('http://127.0.0.1:9229/json/version', res => {
+            http.get('http://127.0.0.1:9229/json/list', res => {
               let text = '';
               res.on('data', part => { text += part; });
               res.on('end', () => {
                 try {
                   assert.equal(res.statusCode, 200);
-                  assert.match(JSON.parse(text).webSocketDebuggerUrl, /^ws:\/\/127\.0\.0\.1:9229\//);
+                  assert.match(JSON.parse(text)[0].webSocketDebuggerUrl, /^ws:\/\/127\.0\.0\.1:9229\//);
                   finish();
                 } catch (error) { finish(error); }
               });
