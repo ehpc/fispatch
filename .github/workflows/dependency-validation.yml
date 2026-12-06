@@ -135,12 +135,15 @@ jobs:
           assert.match(pug.renderFile(path.join(views, 'locked.pug'), { lock: 'fixture-lock' }), /fixture-lock/);
           assert.match(pug.renderFile(path.join(views, 'error.pug'), { message: 'fixture-error' }), /fixture-error/);
           NODE
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Render fixture in Chromium with real application assets
         run: |
           mkdir -p "$RUNNER_TEMP/fispatch-ui"
           npm install --prefix "$RUNNER_TEMP/fispatch-ui" --no-save --ignore-scripts --no-audit --no-fund bower@1.8.14 playwright-core@1.64.1 bootstrap-waitingfor@1.2.7
           cp bower.json "$RUNNER_TEMP/fispatch-ui/bower.json"
-          node -e 'const fs=require("fs"), p=process.argv[1], config=JSON.parse(fs.readFileSync(p)); config.resolutions={...config.resolutions, jquery:"1.11.3"}; fs.writeFileSync(p, JSON.stringify(config));' "$RUNNER_TEMP/fispatch-ui/bower.json"
+          node -e 'const fs=require("fs"), p=process.argv[1], config=JSON.parse(fs.readFileSync(p)); config.dependencies.jquery="1.11.3"; config.resolutions={...config.resolutions, jquery:"1.11.3"}; fs.writeFileSync(p, JSON.stringify(config));' "$RUNNER_TEMP/fispatch-ui/bower.json"
           (cd "$RUNNER_TEMP/fispatch-ui" && ./node_modules/.bin/bower install --config.directory=vendor --config.interactive=false --allow-root)
           NODE_PATH="$RUNNER_TEMP/fispatch-ui/node_modules" FISPATCH_FIXTURE="$RUNNER_TEMP/fispatch-ui" FISPATCH_VENDOR="$RUNNER_TEMP/fispatch-ui/vendor" node test/security-view-browser.js
   compare-advisories:
