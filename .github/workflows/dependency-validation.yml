@@ -1,0 +1,65 @@
+name: Middleware validation
+on:
+  pull_request:
+  push:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - run: npm install --omit=dev --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Exercise isolated API router and middleware
+        run: |
+          node <<'NODE'
+          const assert = require('assert');
+          const http = require('http');
+          const fs = require('fs');
+          const os = require('os');
+          const path = require('path');
+          const express = require('express');
+          const morgan = require('morgan');
+          const bodyParser = require('body-parser');
+          assert.strictEqual(process.argv.slice(2).length, 0);
+          const repo = process.cwd();
+          const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'fispatch-router-'));
+          fs.mkdirSync(path.join(fixture, 'data'));
+          fs.writeFileSync(path.join(fixture, 'data', 'settings.json'), JSON.stringify({ hgCommand: 'hg', processMaxBuffer: 250000 }));
+          process.chdir(fixture);
+          const router = require(path.join(repo, 'controllers/api'));
+          const app = express();
+          app.use(morgan('dev'));
+          app.use(bodyParser.json());
+          app.use(bodyParser.urlencoded());
+          app.use(router);
+          const server = app.listen(0, '127.0.0.1', async () => {
+            const request = (body, type) => new Promise((resolve, reject) => {
+              const req = http.request({ hostname: '127.0.0.1', port: server.address().port, path: '/api/test', method: 'GET', headers: { 'content-type': type, 'content-length': Buffer.byteLength(body) } }, res => {
+                let data = '';
+                res.on('data', chunk => data += chunk);
+                res.on('end', () => resolve({ status: res.statusCode, body: data }));
+              });
+              req.on('error', reject);
+              req.end(body);
+            });
+            try {
+              const json = await request('{\"name\":\"test\"}', 'application/json');
+              assert.strictEqual(json.status, 200);
+              assert.strictEqual(json.body, 'ok');
+              const form = await request('name=test', 'application/x-www-form-urlencoded');
+              assert.strictEqual(form.status, 200);
+              assert.strictEqual(form.body, 'ok');
+              const malformed = await request('{', 'application/json');
+              assert.strictEqual(malformed.status, 400);
+            } catch (error) { console.error(error); process.exitCode = 1; }
+            finally { server.close(); }
+          });
+          NODE
