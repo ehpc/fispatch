@@ -98,3 +98,47 @@ jobs:
             req.on('error', error => { console.error(error); process.exitCode = 1; server.close(); });
           });
           NODE
+  compare-advisories:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proposed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+      - name: Resolve and compare runtime advisories
+        run: |
+          for dir in baseline proposed; do
+            cd "$GITHUB_WORKSPACE/$dir"
+            npm install --package-lock-only --omit=dev --ignore-scripts --no-audit --no-fund
+            npm audit --omit=dev --json > "$RUNNER_TEMP/$dir-audit.json" || [ "$?" -eq 1 ]
+          done
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          function advisories(name) {
+            const audit = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, name + '-audit.json'), 'utf8'));
+            if (audit.error || !audit.vulnerabilities) throw new Error('Incomplete ' + name + ' audit');
+            const found = new Set();
+            for (const [pkg, finding] of Object.entries(audit.vulnerabilities)) {
+              for (const entry of finding.via) {
+                if (typeof entry === 'object') found.add(pkg + ':' + entry.source);
+              }
+            }
+            return found;
+          }
+          const baseline = advisories('baseline');
+          const proposed = advisories('proposed');
+          const added = [...proposed].filter(item => !baseline.has(item));
+          console.log('Baseline advisories:', baseline.size, 'proposed:', proposed.size, 'new:', added);
+          if (added.length) process.exitCode = 1;
+          NODE
